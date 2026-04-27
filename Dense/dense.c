@@ -190,6 +190,7 @@ int train(Dense* model, Matrix* input, Matrix* true_values){
 		}
 	}
 
+	//weight updates, use activations from the layer before
 	for (int i=model->num_layers-3; i>=0; i--){
 		for (int j=0; j<weight_updates[i+1].width; j++){
 			for (int k=0; k<activations[i].width; k++){
@@ -197,6 +198,19 @@ int train(Dense* model, Matrix* input, Matrix* true_values){
 			}
 		}
 	}
+
+	//final weight update, use input as "activation"
+	for (int j=0; j<weight_updates[0].width; j++){
+		for (int k=0; k<input->width; k++){
+			weight_updates[0].data[k*weight_updates[0].width+j] = errors[0].data[j] * input->data[k];
+		}
+	}
+	for (int i=0; i<model->num_layers-1; i++){
+		printf("Weight update matrix at layer %d\n", i);
+		print_matrix(&weight_updates[i], 4);
+		printf("\n");
+	}
+	
 	for (int i=0; i<model->num_layers-1; i++){
 		printf("Activation matrix at layer %d\n", i);
 		print_matrix(&activations[i], 4);
