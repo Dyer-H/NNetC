@@ -2,6 +2,39 @@
 #include "../Matrix/matrix.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
+
+static double box_muller(double mean, double stddev){
+	double u1 = (double)rand() / RAND_MAX;
+    double u2 = (double)rand() / RAND_MAX;
+    
+    return mean + stddev * sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
+}
+
+static void activate_relu(Matrix* matrix){
+	for (int i=0; i<matrix->height * matrix->width; i++){
+		if (matrix->data[i] < 0.0){
+			matrix->data[i] = 0.0;
+		}
+	}
+}
+
+static void add_bias(Matrix* input, Matrix* bias){
+	for (int i=0; i<input->height; i++){
+		for (int j=0; j<input->width; j++){
+			input->data[i*input->height+j] += bias->data[j];
+		}
+	}
+}
+
+static void create_he_matrix(Matrix* matrix, int height, int width, double* data){
+	matrix->width = width;
+	matrix->height = height;
+	matrix->data = data;
+	for (int i=0; i<matrix->width * matrix->height; i++){
+		matrix->data[i] = box_muller(0.0, sqrt(2.0/height));
+	}
+}
 
 int create_dense_model(Dense* model, int* layer_sizes, int layer_sizes_size){
 	if (layer_sizes_size < 3){
@@ -21,21 +54,24 @@ int create_dense_model(Dense* model, int* layer_sizes, int layer_sizes_size){
 	for (int i=0; i<model->num_layers-1; i++){
 		int height = layer_sizes[i];
 		int width = layer_sizes[i+1];
-		if (create_random_matrix(&model->biases[i], 1, width) == MATRIX_MALLOC_FAILED){
+		double* data = (double*)malloc(sizeof(double)*(height*width));
+		if (data == NULL){
 			return DENSE_MALLOC_FAILED;
 		}
-		if (create_random_matrix(&model->weights[i], height, width) == MATRIX_MALLOC_FAILED){
+		create_he_matrix(&model->weights[i], height, width, data);
+		data = (double*)malloc(sizeof(double)*width);
+		if (data == NULL){
 			return DENSE_MALLOC_FAILED;
 		}
+		for (int i=0; i<width; i++){
+			data[i] = 0.0;
+		}
+		create_matrix(&model->biases[i], 1, width, data, width);
+		data = NULL;
 	}
 	return DENSE_VALID;
 }
 
-static double relu(double input, double activation_threshold){
-	if (input >= activation_threshold)
-		return input;
-	return 0.0; 
-}
 
 int predict(Dense* model, Matrix* input, Matrix* output){
 	if (model->weights[0].height != input->width){
@@ -60,14 +96,117 @@ int predict(Dense* model, Matrix* input, Matrix* output){
 		new_data = NULL;
 	}
 	multiply_matrices(input, &model->weights[0], &sub_matrices[0]);
+	add_bias(&sub_matrices[0], &model->biases[0]);
+	activate_relu(&sub_matrices[0]);
 	for (int i=0; i<model->num_layers-3; i++){
 		multiply_matrices(&sub_matrices[i], &model->weights[i+1], &sub_matrices[i+1]);
+		add_bias(&sub_matrices[i+1], &model->biases[i+1]);
+		activate_relu(&sub_matrices[i+1]);
 	}
 	multiply_matrices(&sub_matrices[model->num_layers-3], &model->weights[model->num_layers-2], output);
+	add_bias(output, &model->biases[model->num_layers-2]);
 	for (int i=0; i<model->num_layers-2; i++){
 		free(sub_matrices[i].data);
 	}
 	free(sub_matrices);
+	return DENSE_VALID;
+}
+
+int train(Dense* model, Matrix* input, Matrix* true_values){
+	if (input->height != true_values->height){
+		return DENSE_INVALID_INPUT_SIZE;
+	}
+	if (model->weights[0].height != input->width){
+		return DENSE_INVALID_INPUT_SIZE;
+	}
+	if (true_values->width != model->weights[model->num_layers-2].width){
+		return DENSE_INVALID_INPUT_SIZE;
+	}
+	Matrix* activations = (Matrix*)malloc(sizeof(Matrix)*(model->num_layers-1));
+	Matrix* errors = (Matrix*)malloc(sizeof(Matrix)*(model->num_layers-1));
+	Matrix* weight_updates = (Matrix*)malloc(sizeof(Matrix)*(model->num_layers-1));
+	if (activations == NULL || errors == NULL || weight_updates == NULL){
+		return DENSE_MALLOC_FAILED;
+	}
+	for (int i=0; i<model->num_layers-1; i++){
+		activations[i].height = input->height;
+		activations[i].width = model->weights[i].width;
+		int length = activations[i].height * activations[i].width;
+		double *new_data = (double*)malloc(sizeof(double) * length);
+		if (new_data == NULL){
+			return DENSE_MALLOC_FAILED;
+		}
+		activations[i].data = new_data;
+		new_data = NULL;
+	}
+	for (int i=0; i<model->num_layers-1; i++){
+		errors[i].height = 1;
+		errors[i].width = model->weights[i].width;
+		double *new_data = (double*)malloc(sizeof(double) * errors[i].width);
+		if (new_data == NULL){
+			return DENSE_MALLOC_FAILED;
+		}
+		errors[i].data = new_data;
+		new_data = NULL;
+	}
+	for (int i=0; i<model->num_layers-1; i++){
+		weight_updates[i].height = model->weights[i].height;
+		weight_updates[i].width = model->weights[i].width;
+		int length = weight_updates[i].height * weight_updates[i].width;
+		double *new_data = (double*)malloc(sizeof(double) * length);
+		if (new_data == NULL){
+			return DENSE_MALLOC_FAILED;
+		}
+		weight_updates[i].data = new_data;
+		new_data = NULL;
+	}
+	//Ok sub-matrices constructed to save activation values
+	//perform forward pass
+	multiply_matrices(input, &model->weights[0], &activations[0]);
+	add_bias(&activations[0], &model->biases[0]);
+	activate_relu(&activations[0]);
+	for (int i=0; i<model->num_layers-3; i++){
+		multiply_matrices(&activations[i], &model->weights[i+1], &activations[i+1]);
+		add_bias(&activations[i+1], &model->biases[i+1]);
+		activate_relu(&activations[i+1]);
+	}
+	multiply_matrices(&activations[model->num_layers-3], &model->weights[model->num_layers-2], &activations[model->num_layers-2]);
+	add_bias(&activations[model->num_layers-2], &model->biases[model->num_layers-2]);
+	
+	//last layer error calculation, no relu
+	for (int j=0; j<activations[model->num_layers-2].width; j++){
+		errors[model->num_layers-2].data[j] = (2.0/model->weights[model->num_layers-2].width) * (activations[model->num_layers-2].data[j] - true_values->data[j]);
+	}
+
+	//hidden layer error calculations, with relu
+	for (int i=model->num_layers-3; i>=0; i--){
+		for (int j=0; j<errors[i].width; j++){
+			double total_error = 0.0;
+			for (int k=0; k<activations[i+1].width; k++){
+				int relu_prime = (activations[i+1].data[k] > 0) ? 1 : 0;
+				total_error += errors[i+1].data[k] * relu_prime * model->weights[i+1].data[j*activations[i+1].width+k];
+			}
+			errors[i].data[j] = total_error;
+		}
+	}
+
+	for (int i=model->num_layers-3; i>=0; i--){
+		for (int j=0; j<weight_updates[i+1].width; j++){
+			for (int k=0; k<activations[i].width; k++){
+				weight_updates[i+1].data[k*weight_updates[i+1].width+j] = errors[i+1].data[j] * activations[i].data[k];
+			}
+		}
+	}
+	for (int i=0; i<model->num_layers-1; i++){
+		printf("Activation matrix at layer %d\n", i);
+		print_matrix(&activations[i], 4);
+		printf("\n");
+	}
+	for (int i=0; i<model->num_layers-1; i++){
+		printf("Error matrix at layer %d\n", i);
+		print_matrix(&errors[i], 4);
+		printf("\n");
+	}
 	return DENSE_VALID;
 }
 
@@ -90,3 +229,4 @@ void print_biases(Dense* model, int precision){
 		}
 	}
 }
+

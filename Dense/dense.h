@@ -20,13 +20,9 @@ typedef enum{
 //Layer sizes must contain at least 3 parameters (input size, hidden layer size, and output size).
 //Returns DENSE_INVALID_CREATE_SIZE when there are less than 3 layer sizes specified.
 //Returns same flag when any of the layer sizes is 0 or negative.
-//Returns DENSE_CREATE_FAILED when allocating memory fails.
+//Returns DENSE_MALLOC_FAILED when allocating memory fails.
 //Returns DENSE_VALID on success.
 int create_dense_model(Dense* model, int* layer_sizes, int layer_sizes_size);
-
-//Performs a relu function on a single node.
-//Takes in an input parameter and an activation threshold.
-static double relu(double input, double activation_threshold);
 
 //Attempts to perform a prediction based on an input matrix.
 //Input matrix should be organized such that columns represent features and rows represent entries.
@@ -35,6 +31,9 @@ static double relu(double input, double activation_threshold);
 //Returns DENSE_INVALID_OUTPUT_SIZE when output matrix is the wrong size.
 //Returns DENSE_VALID on success.
 int predict(Dense* model, Matrix* input, Matrix* output);
+
+//Attempts to train the model based on input.
+int train(Dense* model, Matrix* input, Matrix* true_values);
 
 //Prints the weight matrices between layers.
 //Primarily used for debugging purposes.
