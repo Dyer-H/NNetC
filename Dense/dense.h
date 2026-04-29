@@ -33,7 +33,13 @@ int create_dense_model(Dense* model, int* layer_sizes, int layer_sizes_size);
 int predict(Dense* model, Matrix* input, Matrix* output);
 
 //Attempts to train the model based on input.
-int train(Dense* model, Matrix* input, Matrix* true_values);
+//Returns DENSE_INVALID_INPUT_SIZE when labels and inputs aren't compatible sizes.
+//Returns DENSE_MALLOC_FAILED when allocating memory for internal computation matrices fails.
+//Returns DENSE_VALID on success.
+int train(Dense* model, Matrix* input, Matrix* true_values, int num_epochs, double learning_rate);
+
+//Frees a model created with create_dense_model
+void free_dense_model(Dense* model);
 
 //Prints the weight matrices between layers.
 //Primarily used for debugging purposes.

@@ -11,6 +11,15 @@ static double box_muller(double mean, double stddev){
     return mean + stddev * sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
 }
 
+static void shuffle(int *arr, int n){
+    for (int i = n - 1; i > 0; i--){
+        int j = rand() % (i + 1); 
+        int temp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = temp;
+    }
+}
+
 static void activate_relu(Matrix* matrix){
 	for (int i=0; i<matrix->height * matrix->width; i++){
 		if (matrix->data[i] < 0.0){
@@ -22,7 +31,7 @@ static void activate_relu(Matrix* matrix){
 static void add_bias(Matrix* input, Matrix* bias){
 	for (int i=0; i<input->height; i++){
 		for (int j=0; j<input->width; j++){
-			input->data[i*input->height+j] += bias->data[j];
+			input->data[i*input->width+j] += bias->data[j];
 		}
 	}
 }
@@ -112,7 +121,7 @@ int predict(Dense* model, Matrix* input, Matrix* output){
 	return DENSE_VALID;
 }
 
-int train(Dense* model, Matrix* input, Matrix* true_values){
+int train(Dense* model, Matrix* input, Matrix* true_values, int num_epochs, double learning_rate){
 	if (input->height != true_values->height){
 		return DENSE_INVALID_INPUT_SIZE;
 	}
@@ -129,7 +138,7 @@ int train(Dense* model, Matrix* input, Matrix* true_values){
 		return DENSE_MALLOC_FAILED;
 	}
 	for (int i=0; i<model->num_layers-1; i++){
-		activations[i].height = input->height;
+		activations[i].height = 1;
 		activations[i].width = model->weights[i].width;
 		int length = activations[i].height * activations[i].width;
 		double *new_data = (double*)malloc(sizeof(double) * length);
@@ -160,67 +169,98 @@ int train(Dense* model, Matrix* input, Matrix* true_values){
 		weight_updates[i].data = new_data;
 		new_data = NULL;
 	}
-	//Ok sub-matrices constructed to save activation values
-	//perform forward pass
-	multiply_matrices(input, &model->weights[0], &activations[0]);
-	add_bias(&activations[0], &model->biases[0]);
-	activate_relu(&activations[0]);
-	for (int i=0; i<model->num_layers-3; i++){
-		multiply_matrices(&activations[i], &model->weights[i+1], &activations[i+1]);
-		add_bias(&activations[i+1], &model->biases[i+1]);
-		activate_relu(&activations[i+1]);
+	Matrix sub_input = {0};
+	create_random_matrix(&sub_input, 1, input->width);
+	int* indices = (int*)malloc(sizeof(int)*input->height);
+	if (indices == NULL){
+		return DENSE_MALLOC_FAILED;
 	}
-	multiply_matrices(&activations[model->num_layers-3], &model->weights[model->num_layers-2], &activations[model->num_layers-2]);
-	add_bias(&activations[model->num_layers-2], &model->biases[model->num_layers-2]);
-	
-	//last layer error calculation, no relu
-	for (int j=0; j<activations[model->num_layers-2].width; j++){
-		errors[model->num_layers-2].data[j] = (2.0/model->weights[model->num_layers-2].width) * (activations[model->num_layers-2].data[j] - true_values->data[j]);
+	for (int i=0; i<input->height; i++){
+		indices[i] = i;
 	}
-
-	//hidden layer error calculations, with relu
-	for (int i=model->num_layers-3; i>=0; i--){
-		for (int j=0; j<errors[i].width; j++){
-			double total_error = 0.0;
-			for (int k=0; k<activations[i+1].width; k++){
-				int relu_prime = (activations[i+1].data[k] > 0) ? 1 : 0;
-				total_error += errors[i+1].data[k] * relu_prime * model->weights[i+1].data[j*activations[i+1].width+k];
+	for (int epoch=0; epoch<num_epochs; epoch++){
+		//shuffle indices so training without repeat
+		shuffle(indices, input->height);
+		for (int x=0; x<input->height; x++){
+			for (int i=0; i<input->width; i++){
+				sub_input.data[i] = input->data[input->width*indices[x]+i];
 			}
-			errors[i].data[j] = total_error;
-		}
-	}
+			//Ok sub-matrices constructed to save activation values
+			//perform forward pass
+			multiply_matrices(&sub_input, &model->weights[0], &activations[0]);
+			add_bias(&activations[0], &model->biases[0]);
+			activate_relu(&activations[0]);
+			for (int i=0; i<model->num_layers-3; i++){
+				multiply_matrices(&activations[i], &model->weights[i+1], &activations[i+1]);
+				add_bias(&activations[i+1], &model->biases[i+1]);
+				activate_relu(&activations[i+1]);
+			}
+			multiply_matrices(&activations[model->num_layers-3], &model->weights[model->num_layers-2], &activations[model->num_layers-2]);
+			add_bias(&activations[model->num_layers-2], &model->biases[model->num_layers-2]);
 
-	//weight updates, use activations from the layer before
-	for (int i=model->num_layers-3; i>=0; i--){
-		for (int j=0; j<weight_updates[i+1].width; j++){
-			for (int k=0; k<activations[i].width; k++){
-				weight_updates[i+1].data[k*weight_updates[i+1].width+j] = errors[i+1].data[j] * activations[i].data[k];
+			//last layer error calculation, no relu
+			for (int j=0; j<activations[model->num_layers-2].width; j++){
+				errors[model->num_layers-2].data[j] = (2.0/model->weights[model->num_layers-2].width) * (activations[model->num_layers-2].data[j] - true_values->data[true_values->width*indices[x]+j]);
+			}
+
+			//hidden layer error calculations, with relu
+			for (int i=model->num_layers-3; i>=0; i--){
+				for (int j=0; j<errors[i].width; j++){
+					double total_error = 0.0;
+					for (int k=0; k<activations[i+1].width; k++){
+						int relu_prime = (activations[i+1].data[k] > 0) ? 1 : 0;
+						total_error += errors[i+1].data[k] * relu_prime * model->weights[i+1].data[j*activations[i+1].width+k];
+					}
+					errors[i].data[j] = total_error;
+				}
+			}
+
+			//weight updates, use activations from the layer before
+			for (int i=model->num_layers-3; i>=0; i--){
+				for (int j=0; j<weight_updates[i+1].width; j++){
+					for (int k=0; k<activations[i].width; k++){
+						weight_updates[i+1].data[k*weight_updates[i+1].width+j] = errors[i+1].data[j] * activations[i].data[k];
+					}
+				}
+			}
+
+			//final weight update, use input as "activation"
+			for (int j=0; j<weight_updates[0].width; j++){
+				for (int k=0; k<sub_input.width; k++){
+					weight_updates[0].data[k*weight_updates[0].width+j] = errors[0].data[j] * sub_input.data[k];
+				}
+			}
+		
+			//multiply updates by learning rate
+			//didn't like matrix library function
+			//will rewrite in future
+			for (int i=0; i<model->num_layers-1; i++){
+				for (int j=0; j<weight_updates[i].width * weight_updates[i].height; j++){
+					weight_updates[i].data[j] *= learning_rate * -1; 
+				}
+				for (int j=0; j<errors[i].width * errors[i].height; j++){
+					errors[i].data[j] *= learning_rate * -1;
+				}
+			}
+
+			//actually update matrices
+			for (int i=0; i<model->num_layers-1; i++){
+				add_matrices(&model->weights[i], &weight_updates[i], &model->weights[i]);
+				add_matrices(&model->biases[i], &errors[i], &model->biases[i]);
 			}
 		}
+		printf("Epoch %d completed\n", epoch+1);
 	}
-
-	//final weight update, use input as "activation"
-	for (int j=0; j<weight_updates[0].width; j++){
-		for (int k=0; k<input->width; k++){
-			weight_updates[0].data[k*weight_updates[0].width+j] = errors[0].data[j] * input->data[k];
-		}
+	for (int i=0; i<model->num_layers-1; i++) {
+		free(activations[i].data);
+		free(errors[i].data);
+		free(weight_updates[i].data);
 	}
-	for (int i=0; i<model->num_layers-1; i++){
-		printf("Weight update matrix at layer %d\n", i);
-		print_matrix(&weight_updates[i], 4);
-		printf("\n");
-	}
-	
-	for (int i=0; i<model->num_layers-1; i++){
-		printf("Activation matrix at layer %d\n", i);
-		print_matrix(&activations[i], 4);
-		printf("\n");
-	}
-	for (int i=0; i<model->num_layers-1; i++){
-		printf("Error matrix at layer %d\n", i);
-		print_matrix(&errors[i], 4);
-		printf("\n");
-	}
+	free(activations);
+	free(errors);
+	free(weight_updates);
+	free(sub_input.data);
+	free(indices);
 	return DENSE_VALID;
 }
 
