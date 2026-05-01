@@ -208,7 +208,7 @@ int train(Dense* model, Matrix* input, Matrix* true_values, int num_epochs, doub
 				for (int j=0; j<errors[i].width; j++){
 					double total_error = 0.0;
 					for (int k=0; k<activations[i+1].width; k++){
-						int relu_prime = (activations[i+1].data[k] > 0) ? 1 : 0;
+						int relu_prime = (activations[i].data[j] > 0) ? 1 : 0;
 						total_error += errors[i+1].data[k] * relu_prime * model->weights[i+1].data[j*activations[i+1].width+k];
 					}
 					errors[i].data[j] = total_error;
@@ -232,15 +232,9 @@ int train(Dense* model, Matrix* input, Matrix* true_values, int num_epochs, doub
 			}
 		
 			//multiply updates by learning rate
-			//didn't like matrix library function
-			//will rewrite in future
 			for (int i=0; i<model->num_layers-1; i++){
-				for (int j=0; j<weight_updates[i].width * weight_updates[i].height; j++){
-					weight_updates[i].data[j] *= learning_rate * -1; 
-				}
-				for (int j=0; j<errors[i].width * errors[i].height; j++){
-					errors[i].data[j] *= learning_rate * -1;
-				}
+				multiply_matrix_by_scalar(&weight_updates[i], learning_rate * -1, &weight_updates[i]);
+				multiply_matrix_by_scalar(&errors[i], learning_rate * -1, &errors[i]);
 			}
 
 			//actually update matrices
@@ -262,6 +256,50 @@ int train(Dense* model, Matrix* input, Matrix* true_values, int num_epochs, doub
 	free(sub_input.data);
 	free(indices);
 	return DENSE_VALID;
+}
+
+int compute_mse(Matrix* true_vals, Matrix* predicted_vals, double* mse){
+	if (true_vals->width != predicted_vals->width || true_vals->height != predicted_vals->height){
+		return DENSE_INVALID_INPUT_SIZE;
+	}
+	Matrix sub_matrix = {0};
+	double* data = (double*)malloc(sizeof(double)*predicted_vals->width * predicted_vals->height);
+	if (data == NULL){
+		return DENSE_MALLOC_FAILED;
+	}
+	sub_matrix.width = predicted_vals->width; 
+	sub_matrix.height = predicted_vals->height; 
+	sub_matrix.data = data;
+	multiply_matrix_by_scalar(predicted_vals, -1.0, &sub_matrix);
+	add_matrices(true_vals, &sub_matrix, &sub_matrix);
+	double* results = (double*)malloc(sizeof(double)*sub_matrix.height);
+	for (int i=0; i<sub_matrix.height; i++){
+		double total_error = 0;
+		for (int j=0; j<sub_matrix.width; j++){
+			total_error += sub_matrix.data[sub_matrix.width*i+j] * sub_matrix.data[sub_matrix.width*i+j];
+		}
+		total_error /= sub_matrix.width;
+		results[i] = total_error; 
+	}
+	double total_error = 0;
+	for (int i=0; i<sub_matrix.height; i++){
+		total_error += results[i];
+	}
+	total_error /= sub_matrix.height;
+	*mse = total_error;
+
+	free(sub_matrix.data);
+	free(results);
+	return DENSE_VALID;
+}
+
+void free_dense_model(Dense* model){
+	for (int i=0; i<model->num_layers-1; i++){
+		free(model->weights[i].data);
+		free(model->biases[i].data);
+	}
+	free(model->weights);
+	free(model->biases);
 }
 
 void print_weights(Dense* model, int precision){

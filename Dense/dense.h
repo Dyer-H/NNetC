@@ -38,7 +38,9 @@ int predict(Dense* model, Matrix* input, Matrix* output);
 //Returns DENSE_VALID on success.
 int train(Dense* model, Matrix* input, Matrix* true_values, int num_epochs, double learning_rate);
 
-//Frees a model created with create_dense_model
+int compute_mse(Matrix* true_vals, Matrix* predicted_vals, double* mse);
+
+//Frees a model created with create_dense_model.
 void free_dense_model(Dense* model);
 
 //Prints the weight matrices between layers.
